@@ -35,8 +35,8 @@ jobs:
         run: |
           image="$IMAGE:albums-${{ matrix.arch }}"
           docker network create try
-          docker run -d --name mock --network try -v "$PWD:/app:ro" -w /app --entrypoint php \
-            "$image" -S 0.0.0.0:9001 tests/fixtures/mock-immich.php
+          docker run -d --name mock --network try -v "$PWD:/app:ro" -w /app -e MOCK_LOG_FILE= \
+            --entrypoint php "$image" -S 0.0.0.0:9001 tests/fixtures/mock-immich.php
           docker run -d --name server --network try -p 8080:80 -e IMMICH_URL=http://mock:9001 \
             -e IMMICH_API_KEY=k -e ALBUM_ID=album-1,album-2,album-gone "$image"
           curl -sf --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz.php
