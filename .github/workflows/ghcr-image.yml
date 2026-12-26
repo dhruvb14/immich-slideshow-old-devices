@@ -10,13 +10,44 @@ permissions:
   contents: read
   packages: write
 
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
 jobs:
-  docker:
-    name: Push Docker image to GHCR
-    runs-on: ubuntu-latest
+  build:
+    name: Build and try (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Check out the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: docker build -t "$IMAGE:albums-${{ matrix.arch }}" .
+
+      - name: Try it against the fake Immich
+        run: |
+          image="$IMAGE:albums-${{ matrix.arch }}"
+          docker network create try
+          docker run -d --name mock --network try -v "$PWD:/app:ro" -w /app --entrypoint php \
+            "$image" -S 0.0.0.0:9001 tests/fixtures/mock-immich.php
+          docker run -d --name server --network try -p 8080:80 -e IMMICH_URL=http://mock:9001 \
+            -e IMMICH_API_KEY=k -e ALBUM_ID=album-1,album-2,album-gone "$image"
+          curl -sf --retry 20 --retry-delay 1 --retry-all-errors -o /dev/null http://localhost:8080/healthz.php
+          curl -sf -o /dev/null http://localhost:8080/
+          curl -sf http://localhost:8080/manifest.php | tee manifest.json
+          jq -e '(.albums | map(.name)) == ["Family", "Trips", "album-gone"] and .albums[2].error
+            and (.photos[] | select(.id == "asset-port").albums) == ["album-1", "album-2"]' manifest.json
+
+      - name: Show the logs
+        if: failure()
+        run: docker logs server; docker logs mock
 
       - name: Login to GitHub Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -25,10 +56,20 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push to GHCR
-        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      - name: Push
+        run: docker push "$IMAGE:albums-${{ matrix.arch }}"
+
+  publish:
+    name: Publish for both
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
-          push: true
-          tags: |
-            ghcr.io/${{ github.repository }}:albums
-            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Join the two images
+        run: docker buildx imagetools create -t "$IMAGE:albums" "$IMAGE:albums-amd64" "$IMAGE:albums-arm64"
