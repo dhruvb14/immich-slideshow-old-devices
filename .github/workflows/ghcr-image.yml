@@ -1,0 +1,34 @@
+# Only for this fork: builds a test image without a release.
+# To rebuild: merge main into this branch and push.
+name: GHCR test image
+
+on:
+  push:
+    branches: [ghcr-image]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  docker:
+    name: Push Docker image to GHCR
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push to GHCR
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          push: true
+          tags: |
+            ghcr.io/${{ github.repository }}:albums
+            ghcr.io/${{ github.repository }}:sha-${{ github.sha }}
